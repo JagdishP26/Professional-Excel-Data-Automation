@@ -10,7 +10,7 @@ OUTPUT_SHEET = "Master Steels Detail Data"
 SHEET_SPECS: List[SheetSpec] = [
     SheetSpec(sheet_name="IndiaBluebeam Server", start_row=8, detail_id_col="C", file_name_col="D", page_no_col="E"),
     SheetSpec(sheet_name="All_Requests", start_row=8, detail_id_col="C", file_name_col="D", page_no_col="E"),
-    SheetSpec(sheet_name="OLD DOC TO  10.3", start_row=3, detail_id_col="F", file_name_col="G", page_no_col="H"),
+    SheetSpec(sheet_name="OLD DOC TO  10.3", start_row=3, detail_id_col="E", file_name_col="G", page_no_col="H"),
     SheetSpec(sheet_name="SC- 109-3149-591", start_row=5, detail_id_col="C", file_name_col="D", page_no_col="E"),
     SheetSpec(sheet_name="ANSHIL PRATHAMESH", start_row=2, detail_id_col="C", file_name_col="D", page_no_col="E"),
 ]
@@ -18,45 +18,60 @@ SHEET_SPECS: List[SheetSpec] = [
 
 RawData = Dict[str, List[Tuple[object, object]]]
 
-def read_sheet_raw_data(input_file: str, spec: SheetSpec) -> RawData:
+def normalize_file_page(file_name, page_no):
+    # Normalize file name
+    file = "" if pd.isna(file_name) else str(file_name).strip()
+
+    # Normalize page number → int or None
+    if pd.isna(page_no):
+        page = None
+    else:
+        try:
+            page = int(float(page_no))
+        except (ValueError, TypeError):
+            page = None
+
+    return file, page
+
+def read_sheet_raw_data(input_file: str, spec: SheetSpec):
     try:
-        df = pd.read_excel(input_file, sheet_name=spec.sheet_name, header=0)
+        df = pd.read_excel(input_file, sheet_name=spec.sheet_name, header=None)
     except Exception as exc:
         raise RuntimeError(f"Error reading sheet '{spec.sheet_name}': {exc}") from exc
 
     start_row_idx, detail_col_idx, file_col_idx, page_col_idx = spec.to_indices()
 
-    raw_data: RawData = {}
-
-    for _, row in df.iloc[start_row_idx :].iterrows():
+    rows = []
+    for _, row in df.iloc[start_row_idx:].iterrows():
         detail_id = row.iloc[detail_col_idx]
         file_name = row.iloc[file_col_idx]
         page_no = row.iloc[page_col_idx]
 
         if pd.isna(detail_id):
             continue
-        if pd.isna(file_name) and pd.isna(page_no):
+
+        file_name, page_no = normalize_file_page(file_name, page_no)
+        if not file_name and not page_no:
             continue
 
-        raw_data.setdefault(detail_id, []).append((file_name, page_no))
+        rows.append((detail_id, file_name, page_no))
 
-    return raw_data
+    return rows
 
 
-def get_all_raw_data(specs: List[SheetSpec], input_file: str) -> RawData:
-    combined: RawData = {}
+def get_all_raw_data(specs: List[SheetSpec], input_file: str):
+    combined = {}  # detail_id -> set[(file, page)]
 
     for spec in specs:
         try:
-            sheet_data = read_sheet_raw_data(input_file, spec)
+            rows = read_sheet_raw_data(input_file, spec)
+            print(f"✅ Processed '{spec.sheet_name}'")
         except Exception as exc:
             print(f"❌ Error processing '{spec.sheet_name}': {exc}")
             continue
 
-        for detail_id, values in sheet_data.items():
-            combined.setdefault(detail_id, []).extend(values)
-
-        print(f"✅ Processed '{spec.sheet_name}'")
+        for detail_id, file_name, page_no in rows:
+            combined.setdefault(detail_id, set()).add((file_name, page_no))
 
     return combined
 
